@@ -70,3 +70,15 @@ fn only_this_machine_skips_the_proxy() {
     assert!(!loopback("https://api.deepseek.com"));
     assert!(!loopback("https://127.example.com"));
 }
+
+/// 施工 VL-1：只有 402 算余额用完；429（来得太快）、连不上的（没有状态码）不算。
+#[test]
+fn only_402_is_out_of_credit() {
+    let failed = |status| super::Failed {
+        message: String::new(),
+        status,
+    };
+    assert!(failed(Some(402)).quota());
+    assert!(!failed(Some(429)).quota());
+    assert!(!failed(None).quota());
+}

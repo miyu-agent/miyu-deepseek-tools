@@ -173,7 +173,7 @@ impl Service {
         let body = tts::body(&asked).to_string().into_bytes();
         let answer = deepseek
             .post(Api::Tts, "application/json", Body::Bytes(body))
-            .map_err(engine_failed)?;
+            .map_err(refused)?;
         let speech = tts::speech(&answer).map_err(engine_failed)?;
         let blob = blobs::put(core, &speech.wav, "speech.wav", "audio/wav")
             .map_err(|error| engine_failed(format!("Could not store the audio: {error}.")))?;
@@ -196,7 +196,7 @@ impl Service {
                     &form.content_type,
                     Body::Bytes(form.with(&piece.bytes)),
                 )
-                .map_err(engine_failed)?;
+                .map_err(refused)?;
             texts.push(asr::text(&answer).map_err(|why| engine_failed(deepseek.scrub(&why)))?);
         }
         Ok(json!({"text": asr::join(&texts), "language": language}))
@@ -304,6 +304,16 @@ fn balance_tool() -> Tool {
 /// 合成、识别出了错：`engine_failed`（bus.md：提供方包成 `engine_failed`，`message` 照引擎的）。
 fn engine_failed(message: impl Into<String>) -> MethodError {
     MethodError::new("engine_failed", message)
+}
+
+/// 合成、识别的请求 DeepSeek 没答成：一句英文照旧，余额用完的出错码是 `quota`（bus.md 的 `stt.engine`、`tts.engine`，施工
+/// VL-1），别的是 `engine_failed`。
+fn refused(failed: crate::http::Failed) -> MethodError {
+    if failed.quota() {
+        MethodError::new("quota", failed.message)
+    } else {
+        engine_failed(failed.message)
+    }
 }
 
 #[cfg(test)]

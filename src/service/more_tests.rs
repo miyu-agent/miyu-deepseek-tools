@@ -2,10 +2,11 @@
 
 use serde_json::{Value, json};
 
-use super::harness::{KEY, reply_text, start, start_with_key};
+use super::harness::{KEY, call, reply_text, start, start_with_key};
 use super::{BALANCE_TOOL, STATUS_TOOL, TOOL};
 use crate::balance::NO_KEY;
 use crate::fake_http::{Answer, FakeDeepSeek};
+use crate::wav::{encode, tests::pcm_fmt};
 
 fn spec(core: &miyu_ext::FakeCore, name: &str) -> Value {
     core.tools()
@@ -155,5 +156,41 @@ fn the_three_tools_are_declared_as_the_manifest_feature_lists_them() {
         registered,
         ["deepseek_balance", "deepseek_ocr", "deepseek_status"]
     );
+    core.close().unwrap();
+}
+
+/// 施工 VL-1：余额用完（402）时合成、识别的出错码是 `quota`（bus.md 的 `tts.engine`、`stt.engine`），朗读、语音输入照它原样转交、
+/// 告诉人去充值；原来是 `engine_failed`。给人看的那句照旧写明余额不足，不带 key。
+#[test]
+fn a_402_is_quota_for_speech_and_recognition() {
+    let broke = format!(r#"{{"error": {{"message": "Insufficient Balance for {KEY}"}}}}"#);
+    let server = FakeDeepSeek::start(vec![
+        Answer::new(402, "application/json", broke.clone()),
+        Answer::new(402, "application/json", broke),
+    ]);
+    let (core, blobs) = start_with_key(&server.base);
+    let spoken = call(
+        &core,
+        "tts.engine.synthesize",
+        &json!({"text": "hi", "voice": "tide"}),
+    );
+    let audio = blobs.add(encode(&pcm_fmt(1, 16_000), &vec![1u8; 16_000 * 2]));
+    let heard = call(
+        &core,
+        "stt.engine.transcribe",
+        &json!({"audio": audio, "language": "zh"}),
+    );
+    for got in [spoken, heard] {
+        assert_eq!(got["error"]["data"]["code"], "quota", "{got}");
+        let message = got["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("402: the DeepSeek balance is too low"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Insufficient Balance for <key>"),
+            "{message}"
+        );
+    }
     core.close().unwrap();
 }

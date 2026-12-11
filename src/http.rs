@@ -82,6 +82,26 @@ impl Api {
     }
 }
 
+/// 请求没成：给人看的一句英文（不带 key），对方回了状态码的带上它（连不上、读到一半断了的没有）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    pub message: String,
+    pub status: Option<u16>,
+}
+
+impl Failed {
+    /// 是不是余额用完了（施工 VL-1）：DeepSeek 对每个接口都回 402（错误码文档），总线上回 `quota`。
+    pub fn quota(&self) -> bool {
+        self.status == Some(402)
+    }
+}
+
+impl From<Failed> for String {
+    fn from(failed: Failed) -> String {
+        failed.message
+    }
+}
+
 /// 请求体：一整段字节，或者边读边发的（OCR 的文件可能上百 MiB，不整个读进内存），后者要先知道多长。
 pub enum Body {
     Bytes(Vec<u8>),
@@ -115,7 +135,7 @@ impl DeepSeek {
     /// # Errors
     ///
     /// 连不上、超时、对方回的不是 2xx（[`failure`]）、读到一半断了：一句英文，不带 key。
-    pub fn post(&self, api: Api, content_type: &str, body: Body) -> Result<Vec<u8>, String> {
+    pub fn post(&self, api: Api, content_type: &str, body: Body) -> Result<Vec<u8>, Failed> {
         let url = format!("{}{}", self.credentials.base, api.path());
         let request = self
             .agent
@@ -139,7 +159,7 @@ impl DeepSeek {
     /// # Errors
     ///
     /// 同 [`DeepSeek::post`]。
-    pub fn get(&self, api: Api) -> Result<Vec<u8>, String> {
+    pub fn get(&self, api: Api) -> Result<Vec<u8>, Failed> {
         let url = format!("{}{}", self.credentials.base, api.path());
         let sent = self
             .agent
@@ -157,9 +177,13 @@ impl DeepSeek {
         &self,
         api: Api,
         sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, Failed> {
+        let broke = |message: String| Failed {
+            message: self.scrub(&message),
+            status: None,
+        };
         let response = sent.map_err(|error| {
-            self.scrub(&format!(
+            broke(format!(
                 "Could not reach DeepSeek {}: {error}.",
                 api.label()
             ))
@@ -172,13 +196,16 @@ impl DeepSeek {
             .take(LONGEST)
             .read_to_end(&mut bytes)
             .map_err(|error| {
-                self.scrub(&format!(
+                broke(format!(
                     "The answer from DeepSeek {} broke off: {error}.",
                     api.label()
                 ))
             })?;
         if !(200..300).contains(&status) {
-            return Err(self.scrub(&failure(api, status, &bytes)));
+            return Err(Failed {
+                message: self.scrub(&failure(api, status, &bytes)),
+                status: Some(status),
+            });
         }
         Ok(bytes)
     }
