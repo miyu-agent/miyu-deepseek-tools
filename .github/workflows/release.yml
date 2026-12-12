@@ -36,9 +36,9 @@ jobs:
         exe=""
         if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
         rm -rf dist/deepseek-tools && mkdir -p dist/deepseek-tools/bin
-        cp package/deepseek-tools/package.toml dist/deepseek-tools/
+        cp package/deepseek-tools/package.toml package/deepseek-tools/logo.png dist/deepseek-tools/
         cp "target/release/miyu-deepseek-tools$exe" dist/deepseek-tools/bin/
         cp LICENSE THIRD-PARTY-LICENSES.txt dist/deepseek-tools/
-        for need in package.toml THIRD-PARTY-LICENSES.txt "bin/miyu-deepseek-tools$exe" LICENSE; do
+        for need in package.toml logo.png THIRD-PARTY-LICENSES.txt "bin/miyu-deepseek-tools$exe" LICENSE; do
           [ -f "dist/deepseek-tools/$need" ] || { echo "包里少了 deepseek-tools/$need"; exit 1; }
         done
